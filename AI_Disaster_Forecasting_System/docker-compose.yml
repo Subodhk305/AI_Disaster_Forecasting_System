@@ -1,0 +1,194 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database with PostGIS
+  postgres:
+    image: postgis/postgis:15-3.3
+    container_name: disaster_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-disaster_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-disaster_secure_2024}
+      POSTGRES_DB: ${POSTGRES_DB:-disaster_forecasting}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - disaster_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U disaster_admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache & Queue
+  redis:
+    image: redis:7-alpine
+    container_name: disaster_redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - disaster_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Data Ingestion Service
+  data_ingestion:
+    build:
+      context: ./services/1_data_ingestion_service
+      dockerfile: Dockerfile
+    container_name: disaster_ingestion
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # Preprocessing Service
+  preprocessing:
+    build:
+      context: ./services/2_preprocessing_service
+      dockerfile: Dockerfile
+    container_name: disaster_preprocessing
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./data:/app/data
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # AI Prediction Service
+  ai_prediction:
+    build:
+      context: ./services/3_ai_prediction_service
+      dockerfile: Dockerfile
+    container_name: disaster_ai_prediction
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./models:/app/models
+      - ./data:/app/data
+    networks:
+      - disaster_network
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # Optimization Service
+  optimization:
+    build:
+      context: ./services/4_optimization_service
+      dockerfile: Dockerfile
+    container_name: disaster_optimization
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # Evaluation Service
+  evaluation:
+    build:
+      context: ./services/5_evaluation_service
+      dockerfile: Dockerfile
+    container_name: disaster_evaluation
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./models:/app/models
+      - ./results:/app/results
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # API Gateway
+  api_gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: disaster_api_gateway
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+      - ai_prediction
+      - optimization
+    ports:
+      - "8000:8000"
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # Frontend Dashboard
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: disaster_frontend
+    environment:
+      - VITE_API_URL=http://localhost:8000
+      - VITE_WS_URL=ws://localhost:8000
+    ports:
+      - "3000:80"
+    depends_on:
+      - api_gateway
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: disaster_nginx
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - api_gateway
+      - frontend
+    networks:
+      - disaster_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  disaster_network:
+    driver: bridge

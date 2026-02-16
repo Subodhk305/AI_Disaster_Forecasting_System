@@ -1,0 +1,13 @@
+
+PROJECT GENERATION SUMMARY
+==========================
+Total files generated: 5
+Base directory: /home/claude/AI_Disaster_Forecasting_System
+
+Files created:
+
+  - ./api-gateway/app/websocket.py
+  - ./api-gateway/app/schemas/user_schema.py
+  - ./api-gateway/app/schemas/prediction_schema.py
+  - ./api-gateway/app/schemas/optimization_schema.py
+  - ./api-gateway/app/routes/auth_routes.py
